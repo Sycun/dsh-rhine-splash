@@ -1823,6 +1823,45 @@ await scenario({ config: { quietHours: true, quietFrom: new Date().getHours(), q
   assert.equal(noticeCount(), 1, "quiet hours retain in-app notices");
 });
 
+// Match the desktop account panel without changing the amounts used by alerts or estimates.
+{
+  let wallet = { currency: "CNY", total: "12.349", granted: "0.001", toppedUp: "12.348" };
+  const fetcher = async () => ({ ok: true, json: async () => ({ status: "ready", balances: [wallet] }) });
+  await scenario({ config: { costOpen: "popup" }, fetcher }, async ({ internals: i, slots, mount, render }) => {
+    await new Promise(setImmediate);
+    const entry = slots.find(({ options }) => options.id === "rhine-billing");
+    const t = (key) => i.en[key];
+    const widget = mount(entry.Component({}).props.children.type, { ...entry.options.inject(), wide: true, t });
+    const byClass = (tree, name) => nodesOf(tree).find((node) => node.props?.className === name);
+    const card = () => byClass(widget.render(), "rl-bill-row rl-bill-row--balance");
+    const amount = () => byClass(card(), "rl-bill-v").props.children;
+    const split = i.fill(t("billSplit"), { granted: "<¥0.01", toppedUp: "¥12.34" });
+    assert.equal(amount(), "¥12.34");
+    assert.equal(card().props.title, split);
+    assert.equal(i.balance.getSnapshot().value.balances[0].total, "12.349");
+    assert.equal(i.balanceLow(i.balance.getSnapshot(), 12.345), false);
+    widget.render().props.onClick();
+    const popup = byClass(widget.render(), "rl-cost-balance");
+    assert.equal(popup.props.children, t("billBalance") + " ¥12.34");
+    assert.equal(popup.props.title, split);
+    const page = slots.find(({ options }) => options.name === "main");
+    const view = render(page.Component({}).props.children.type, { ...page.options.inject(), t });
+    const tile = nodesOf(view).find((node) => node.props?.["data-kind"] === "balance");
+    assert.equal(byClass(tile, "rl-cp-kpi-v").props.children, "¥12.34");
+    assert.equal(byClass(tile, "rl-cp-kpi-d").props.children, split);
+    for (const [total, expected] of [
+      ["0", "$0.00"], ["-0.000", "$0.00"], ["0.0001", "<$0.01"], ["0.01", "$0.01"],
+      ["0.019999999999999999", "$0.01"], ["1.159", "$1.15"], ["1.15", "$1.15"],
+      ["1234.999", "$" + (1234).toLocaleString() + ".99"], ["-0.0001", "-$0.01"],
+      ["-0.014", "-$0.01"], ["-1.005", "-$1.01"], ["-9.999", "-$10.00"],
+    ]) {
+      wallet = { currency: "USD", total, granted: "0", toppedUp: total };
+      await i.balance.refresh();
+      assert.equal(amount(), expected, total);
+    }
+  });
+}
+
 // Balance crossing alerts share the notice path and low-balance markup.
 {
   let total = 4, failed = false;
